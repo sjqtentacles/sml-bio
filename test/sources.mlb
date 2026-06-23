@@ -1,0 +1,13 @@
+(* Test executable basis: the bio library plus the harness, helpers, and
+   per-feature suites. *)
+$(SML_LIB)/basis/basis.mlb
+
+../src/bio.mlb
+
+harness.sml
+support.sml
+test_parse.sml
+test_sequence.sml
+test_align.sml
+entry.sml
+main.sml
