@@ -22,6 +22,9 @@ struct
   type scoring = { match : int, mismatch : int, gap : int }
   type alignment = { score : int, a : string, b : string }
 
+  exception BadFastq of { line : int, msg : string }
+  exception ScoreRange
+
   (* ---- line / whitespace helpers ---- *)
 
   fun isSpace c = c = #" " orelse c = #"\t" orelse c = #"\r"
@@ -44,11 +47,13 @@ struct
       dropTrailingEmpty stripped
     end
 
-  (* The header id is everything after the first char up to the first space. *)
+  (* The header id is the first whitespace-delimited word after the first
+     char; blanks between the marker and the word are skipped. *)
   fun headerId line =
     let
       val body = String.extract (line, 1, NONE)  (* drop the '>' or '@' *)
-      val tok = Substring.takel (fn c => not (isSpace c)) (Substring.full body)
+      val tok = Substring.takel (fn c => not (isSpace c))
+                  (Substring.dropl isSpace (Substring.full body))
     in
       Substring.string tok
     end
@@ -57,9 +62,13 @@ struct
 
   fun startsWith (ch, s) = s <> "" andalso String.sub (s, 0) = ch
 
+  (* Sequence lines carry no blanks: drop them wherever they occur. *)
+  fun stripSpace s = String.translate (fn c => if isSpace c then "" else str c) s
+
   fun parseFasta text =
     let
-      val ls = lines text
+      (* ';' lines are comments, not sequence data. *)
+      val ls = List.filter (fn l => not (startsWith (#";", l))) (lines text)
       (* Fold over lines, carrying the current open record (if any) and the
          finished records in reverse. A '>' opens a new record; other lines
          extend the current sequence (ignored before the first header). *)
@@ -74,7 +83,7 @@ struct
           (case cur of
              NONE => (NONE, acc)            (* preamble before first '>' *)
            | SOME { id, seq } =>
-               (SOME { id = id, seq = seq ^ line }, acc))
+               (SOME { id = id, seq = seq ^ stripSpace line }, acc))
       val (cur, acc) = List.foldl step (NONE, []) ls
       val acc' = case cur of NONE => acc | SOME r => r :: acc
     in
@@ -84,15 +93,30 @@ struct
   (* ---- FASTQ ---- *)
 
   (* Consume the lines in strict 4-line groups: @id / seq / + / qual. Any
-     trailing partial group is dropped. *)
+     trailing partial group is dropped. Blank lines are skipped only where a
+     header is expected: inside a group they are the empty sequence and quality
+     of a zero-length read. `n` is the 1-based number of the next line. *)
   fun parseFastq text =
     let
-      val ls = lines text
-      fun go (h :: s :: _ :: q :: rest) =
-            { id = headerId h, seq = s, qual = q } :: go rest
-        | go _ = []
+      fun bad (line, msg) = raise BadFastq { line = line, msg = msg }
+      fun go (n, h :: rest, acc) =
+            if CharVector.all isSpace h then go (n + 1, rest, acc)
+            else
+              (case rest of
+                 s :: p :: q :: rest' =>
+                   if not (startsWith (#"@", h)) then
+                     bad (n, "header line does not start with '@'")
+                   else if not (startsWith (#"+", p)) then
+                     bad (n + 2, "separator line does not start with '+'")
+                   else if String.size s <> String.size q then
+                     bad (n + 3, "quality and sequence lengths differ")
+                   else
+                     go (n + 4, rest',
+                         { id = headerId h, seq = s, qual = q } :: acc)
+               | _ => List.rev acc)
+        | go (_, [], acc) = List.rev acc
     in
-      go ls
+      go (1, lines text, [])
     end
 
   (* ---- reverse complement ---- *)
@@ -131,6 +155,26 @@ struct
      first and only switching when a later move is strictly greater. *)
 
   fun explodeVec s = Vector.fromList (String.explode s)
+
+  (* Largest score magnitude that fits the default int on every compiler. *)
+  val maxScore : LargeInt.int = 2147483647
+
+  (* Raise ScoreRange unless every score an m x n alignment can produce fits.
+     An alignment has at most min(m,n) diagonal columns, and each one replaces
+     two gap columns, so the largest magnitude is reached either by gaps only
+     or by as many diagonals as possible. *)
+  fun checkRange ({ match, mismatch, gap } : scoring, m, n) =
+    let
+      fun mag x = LargeInt.abs (Int.toLarge x)
+      val d = LargeInt.max (mag match, mag mismatch)
+      val g = mag gap
+      val lo = Int.toLarge (Int.min (m, n))
+      val hi = Int.toLarge (Int.max (m, n))
+    in
+      if LargeInt.max (g * (lo + hi), d * lo + g * (hi - lo)) > maxScore
+      then raise ScoreRange
+      else ()
+    end
 
   (* Pick the best of three candidate (score, move) options under the fixed
      diagonal > up > left priority. *)
@@ -210,6 +254,7 @@ struct
     let
       val av = explodeVec a
       val bv = explodeVec b
+      val () = checkRange (sc, Vector.length av, Vector.length bv)
       val (H, M, m, n) = nwMatrices (sc, av, bv)
       val score = Array2.sub (H, m, n)
       val (ra, rb) = nwTraceback (M, av, bv, m, n)
@@ -230,6 +275,16 @@ struct
       val bestScore = ref 0
       val bestI = ref 0
       val bestJ = ref 0
+      fun record (i, j, v, mv) =
+        (Array2.update (H, i, j, v);
+         Array2.update (M, i, j, mv);
+         if v > !bestScore then
+           (bestScore := v; bestI := i; bestJ := j)
+         else ())
+      (* Row 0 and column 0 are gap-only alignments. They floor at 0 (the
+         default stop cells) unless gaps score positively. *)
+      fun border (i, j, mv) =
+        if gap > 0 then record (i, j, (i + j) * gap, mv) else ()
       fun cell (i, j) =
         let
           val s = if Vector.sub (av, i - 1) = Vector.sub (bv, j - 1)
@@ -241,17 +296,17 @@ struct
           (* Floor at zero; a non-positive optimum restarts (move = stop). *)
           val (v, mv) = if v0 > 0 then (v0, mv0) else (0, 3)
         in
-          Array2.update (H, i, j, v);
-          Array2.update (M, i, j, mv);
-          if v > !bestScore then
-            (bestScore := v; bestI := i; bestJ := j)
-          else ()
+          record (i, j, v, mv)
         end
       fun fill (i, j) =
         if i > m then ()
-        else if j > n then fill (i + 1, 1)
-        else (cell (i, j); fill (i, j + 1))
-      val () = if m >= 1 andalso n >= 1 then fill (1, 1) else ()
+        else if j > n then fill (i + 1, 0)
+        else
+          ( if i = 0 then (if j = 0 then () else border (i, j, 2))
+            else if j = 0 then border (i, j, 1)
+            else cell (i, j)
+          ; fill (i, j + 1) )
+      val () = fill (0, 0)
     in
       (H, M, !bestScore, !bestI, !bestJ)
     end
@@ -283,6 +338,7 @@ struct
     let
       val av = explodeVec a
       val bv = explodeVec b
+      val () = checkRange (sc, Vector.length av, Vector.length bv)
       val (H, M, score, si, sj) = swMatrices (sc, av, bv)
       val (ra, rb) =
         if score = 0 then ("", "")

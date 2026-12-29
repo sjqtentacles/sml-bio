@@ -79,6 +79,45 @@ struct
       val () = Harness.section "parseFastq: empty text"
       val () = Harness.checkInt "empty FASTQ -> no records"
                  (0, List.length (B.parseFastq ""))
+
+      val () = Harness.section "parseFasta: blanks and comments in sequences"
+      fun fasta s = List.map (fn { id, seq } => id ^ "=" ^ seq) (B.parseFasta s)
+      val () = Harness.checkStringList "trailing space dropped"
+                 (["a=ACGT"], fasta ">a\nACGT \n")
+      val () = Harness.checkStringList "whitespace-only line and inner tab dropped"
+                 (["a=ACGT"], fasta ">a\nAC\n \nG\tT\n")
+      val () = Harness.checkStringList "';' comment lines skipped"
+                 (["a=ACGT"], fasta ">a\nAC\n;note\nGT\n")
+      val () = Harness.checkStringList "space after '>'"
+                 (["id=AC", "="], fasta "> id desc\nAC\n>\n")
+
+      val () = Harness.section "parseFastq: blank lines"
+      fun fastq s =
+        List.map (fn { id, seq, qual } => id ^ "=" ^ seq ^ "/" ^ qual)
+          (B.parseFastq s)
+      val () = Harness.checkStringList "blank line between records"
+                 (["r1=AC/II", "r2=GG/II"],
+                  fastq "@r1\nAC\n+\nII\n\n@r2\nGG\n+\nII\n")
+      val () = Harness.checkStringList "only blank lines" ([], fastq "\n\n\n\n")
+      val () = Harness.checkStringList "extra newlines at the end"
+                 (["r1=AC/II"], fastq "@r1\nAC\n+\nII\n\n \n\n\n\n")
+      (* Blank lines inside a group are data: a zero-length read. *)
+      val () = Harness.checkStringList "zero-length read kept"
+                 (["r1=/", "r2=A/I"], fastq "@r1\n\n+\n\n@r2\nA\n+\nI\n")
+      val () = Harness.checkStringList "trailing partial group dropped"
+                 (["r1=AC/II"], fastq "@r1\nAC\n+\nII\n@r2\nAC\n")
+
+      val () = Harness.section "parseFastq: malformed records"
+      fun badLine s =
+        (ignore (B.parseFastq s); 0) handle B.BadFastq { line, ... } => line
+      val () = Harness.checkInt "missing '@' reported at its line"
+                 (1, badLine "xr1\nAC\n+\nII\n")
+      val () = Harness.checkInt "missing '+' reported at its line"
+                 (3, badLine "@r\nAC\nGT\nII\n")
+      val () = Harness.checkInt "length mismatch reported at the quality line"
+                 (4, badLine "@r\nACGT\n+\nII\n")
+      val () = Harness.checkInt "line numbers count skipped blanks"
+                 (9, badLine "@r1\nAC\n+\nII\n\n@r2\nGG\n+\nI\n")
     in
       ()
     end

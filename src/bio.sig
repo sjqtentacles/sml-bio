@@ -13,7 +13,9 @@
 
    Alignment scores are `int`. The dynamic-programming matrices use the
    default Basis `int` (32-bit under MLton), which is far more than enough for
-   the modest sequence lengths this library targets. Only `gcContent` returns
+   the modest sequence lengths this library targets; scoring values so large
+   that a score could leave the 32-bit range raise `ScoreRange` on every
+   compiler. Only `gcContent` returns
    a `real`; callers comparing it should use a tolerance rather than equality,
    since real formatting differs across compilers.
 
@@ -24,7 +26,7 @@
 signature BIO =
 sig
   (* A FASTA record: a header `id` (the text after '>' on the header line, up
-     to the first whitespace) and the concatenated sequence `seq`. *)
+     to the next whitespace) and the concatenated sequence `seq`. *)
   type fasta = { id : string, seq : string }
 
   (* A FASTQ record: header `id`, the sequence `seq`, and the per-base quality
@@ -44,18 +46,29 @@ sig
      that was aligned. *)
   type alignment = { score : int, a : string, b : string }
 
+  (* Raised by `parseFastq` on a malformed record; `line` is 1-based. *)
+  exception BadFastq of { line : int, msg : string }
+
+  (* Raised by the aligners when the scoring values and sequence lengths could
+     produce a score beyond +/-(2^31 - 1). *)
+  exception ScoreRange
+
   (* `parseFasta text` parses FASTA-format `text` into records. A record starts
      at a '>' header line; every subsequent non-header line is appended to that
      record's sequence (multi-line sequences are concatenated with no
-     separator). The `id` is the header text after '>' up to the first
-     whitespace. Blank lines and leading text before the first '>' are ignored.
+     separator). Spaces, tabs and CRs inside sequence lines are dropped. The
+     `id` is the first whitespace-delimited word after '>'. Blank lines, comment
+     lines starting with ';', and leading text before the first '>' are ignored.
      Records come back in file order. *)
   val parseFasta : string -> fasta list
 
   (* `parseFastq text` parses FASTQ-format `text` into records. Records are
      read in strict 4-line groups: a '@' header line, the sequence line, a '+'
-     separator line, and the quality line. The `id` is the header text after
-     '@' up to the first whitespace. Records come back in file order. *)
+     separator line, and the quality line. The `id` is the first
+     whitespace-delimited word after '@'. Blank lines before a header or at the
+     end of the text are skipped, and a trailing partial group is dropped.
+     Raises `BadFastq` when a complete group lacks its '@' or '+' marker or its
+     sequence and quality lengths differ. Records come back in file order. *)
   val parseFastq : string -> fastq list
 
   (* `revComp s` is the reverse complement of the DNA string `s`: the string is
@@ -81,7 +94,8 @@ sig
   (* `smithWaterman sc a b` computes the optimal *local* alignment of `a` and
      `b` under scoring `sc` (Smith-Waterman, linear gap, scores floored at 0).
      Returns the best local score and the gapped aligned substrings achieving
-     it. An all-zero matrix (e.g. an empty input) yields score 0 and empty
+     it. A positive `gap` is honoured, including in gap-only columns at either
+     end. An all-zero matrix (e.g. an empty input) yields score 0 and empty
      aligned strings. Traceback tie-break priority is diagonal > up > left. *)
   val smithWaterman : scoring -> string -> string -> alignment
 end
