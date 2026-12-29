@@ -107,6 +107,10 @@ struct
       val () = Harness.checkStringList "trailing partial group dropped"
                  (["r1=AC/II"], fastq "@r1\nAC\n+\nII\n@r2\nAC\n")
 
+      val () = Harness.checkStringList "blanks at the end of data lines dropped"
+                 (["r1=AC/II", "r2=GG/II", "r3=/"],
+                  fastq "@r1\nAC \n+\nII\n@r2\nGG\n+\nII\t\n@r3\n \n+\n\n")
+
       val () = Harness.section "parseFastq: malformed records"
       fun badLine s =
         (ignore (B.parseFastq s); 0) handle B.BadFastq { line, ... } => line

@@ -10,7 +10,7 @@ dependencies, and **deterministic**, byte-identically under both
 
 ## Status
 
-- 101 assertions, green on MLton and Poly/ML.
+- 108 assertions, green on MLton and Poly/ML.
 - Basis library only; no vendored dependencies, builds standalone.
 - Pure and deterministic across compilers: no FFI, no wall-clock, no ambient
   randomness, no threads. Parsing a given text always yields the same records,
@@ -67,7 +67,7 @@ type scoring   = { match : int, mismatch : int, gap : int }
 type alignment = { score : int, a : string, b : string }
 
 exception BadFastq of { line : int, msg : string }   (* malformed FASTQ record *)
-exception ScoreRange                                  (* a score could exceed 32 bits *)
+exception ScoreRange                                  (* optimal score exceeds 32 bits *)
 
 val parseFasta      : string -> fasta list
 val parseFastq      : string -> fastq list
@@ -86,7 +86,8 @@ val smithWaterman   : scoring -> string -> string -> alignment (* local alignmen
   preamble before the first `>` are ignored.
   Records are returned in file order.
 - **FASTQ**: records are read in strict 4-line groups (`@`header / sequence /
-  `+` / quality). The `id` is the first word after `@`. Blank lines between
+  `+` / quality). The `id` is the first word after `@`, and blanks at the
+  end of the `seq` and `qual` lines are dropped. Blank lines between
   records are skipped and a trailing partial group is dropped. A complete group
   with a missing `@` or `+` marker, or with `seq` and `qual` of different
   lengths, raises `BadFastq` with the 1-based line number.
@@ -100,8 +101,8 @@ val smithWaterman   : scoring -> string -> string -> alignment (* local alignmen
   toward the denominator. Because `Real.toString` differs between compilers,
   **compare GC values with a tolerance**, never by stringifying them.
 - **Alignment** uses a linear gap model: each gap column contributes `gap` to
-  the score. Scores are exact `int`; inputs whose score could leave the 32-bit
-  range raise `ScoreRange` on both compilers. Aligned rows `a`/`b` are equal length and
+  the score. Scores are exact `int`; an optimal score outside the 32-bit range
+  raises `ScoreRange` on both compilers. Aligned rows `a`/`b` are equal length and
   use the ASCII `-` for gaps; stripping the gaps from each row recovers the
   aligned (sub)sequence. When several moves tie for the optimal score, the
   traceback prefers **diagonal > up > left**, making the output deterministic
@@ -118,7 +119,7 @@ make example     # build + run examples/demo.sml
 make clean
 ```
 
-Both compilers run the same strict-TDD suite (101 assertions): FASTA parsing of
+Both compilers run the same strict-TDD suite (108 assertions): FASTA parsing of
 multi-record, multi-line files (with blank-line and preamble handling), FASTQ
 4-line record parsing (id/seq/qual), `revComp` known small cases plus the
 involution law and case/`N` handling, `gcContent` on known sequences (tolerance

@@ -13,10 +13,9 @@
 
    Alignment scores are `int`. The dynamic-programming matrices use the
    default Basis `int` (32-bit under MLton), which is far more than enough for
-   the modest sequence lengths this library targets; scoring values so large
-   that a score could leave the 32-bit range raise `ScoreRange` on every
-   compiler. Only `gcContent` returns
-   a `real`; callers comparing it should use a tolerance rather than equality,
+   the modest sequence lengths this library targets; an optimal score outside
+   the 32-bit range raises `ScoreRange` on every compiler. Only `gcContent`
+   returns a `real`; callers comparing it should use a tolerance rather than equality,
    since real formatting differs across compilers.
 
    Determinism of traceback: when several moves achieve the optimal score, the
@@ -49,8 +48,9 @@ sig
   (* Raised by `parseFastq` on a malformed record; `line` is 1-based. *)
   exception BadFastq of { line : int, msg : string }
 
-  (* Raised by the aligners when the scoring values and sequence lengths could
-     produce a score beyond +/-(2^31 - 1). *)
+  (* Raised by the aligners when the optimal score is beyond +/-(2^31 - 1).
+     Extreme penalties (say ~1000000000 to rule a move out) are fine as long as
+     the optimal score fits. *)
   exception ScoreRange
 
   (* `parseFasta text` parses FASTA-format `text` into records. A record starts
@@ -65,8 +65,9 @@ sig
   (* `parseFastq text` parses FASTQ-format `text` into records. Records are
      read in strict 4-line groups: a '@' header line, the sequence line, a '+'
      separator line, and the quality line. The `id` is the first
-     whitespace-delimited word after '@'. Blank lines before a header or at the
-     end of the text are skipped, and a trailing partial group is dropped.
+     whitespace-delimited word after '@'. Spaces, tabs and CRs at the end of
+     the sequence and quality lines are dropped. Blank lines before a header or
+     at the end of the text are skipped, and a trailing partial group is dropped.
      Raises `BadFastq` when a complete group lacks its '@' or '+' marker or its
      sequence and quality lengths differ. Records come back in file order. *)
   val parseFastq : string -> fastq list

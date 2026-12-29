@@ -126,6 +126,31 @@ struct
                  (~2147483646, #score (B.needlemanWunsch maxed "AA" ""))
       val () = Harness.check "NW large gap penalty out of range"
                  (outOfRange (fn () => B.needlemanWunsch maxed "AAA" ""))
+
+      (* Only the optimal score matters: huge penalties that rule a move out
+         must not raise. *)
+      val () = Harness.section "prohibitive penalties with a score in range"
+      fun scoreOf f = SOME (#score (f ())) handle B.ScoreRange => NONE
+      fun same (name, want, f) =
+        Harness.check name (scoreOf f = SOME want)
+      val noMis : B.scoring = { match = 1, mismatch = ~1000000000, gap = ~1 }
+      val noGap : B.scoring = { match = 1, mismatch = ~1, gap = ~1000000000 }
+      val () = same ("NW mismatch ~10^9", 5,
+                     fn () => B.needlemanWunsch noMis "ACGTACGT" "ACGAACGT")
+      val () = same ("SW mismatch ~10^9", 5,
+                     fn () => B.smithWaterman noMis "ACGTACGT" "ACGAACGT")
+      val () = same ("NW gap ~10^9", 6,
+                     fn () => B.needlemanWunsch noGap "ACGTACGT" "ACGAACGT")
+      val () = same ("SW gap ~10^9", 6,
+                     fn () => B.smithWaterman noGap "ACGTACGT" "ACGAACGT")
+      val () = Harness.checkString "NW gap ~10^9 aligns without gaps"
+                 ("ACGTACGT",
+                  #a (B.needlemanWunsch noGap "ACGTACGT" "ACGAACGT")
+                  handle B.ScoreRange => "ScoreRange")
+      val () = Harness.check "SW 2^30 per gap column, two columns, raises"
+                 (outOfRange (fn () =>
+                    B.smithWaterman { match = 0, mismatch = 0, gap = 1073741824 }
+                      "A" "C"))
     in
       ()
     end
