@@ -10,7 +10,7 @@ dependencies, and **deterministic**, byte-identically under both
 
 ## Status
 
-- 71 assertions, green on MLton and Poly/ML.
+- 108 assertions, green on MLton and Poly/ML.
 - Basis library only; no vendored dependencies, builds standalone.
 - Pure and deterministic across compilers: no FFI, no wall-clock, no ambient
   randomness, no threads. Parsing a given text always yields the same records,
@@ -66,6 +66,9 @@ type fastq     = { id : string, seq : string, qual : string }
 type scoring   = { match : int, mismatch : int, gap : int }
 type alignment = { score : int, a : string, b : string }
 
+exception BadFastq of { line : int, msg : string }   (* malformed FASTQ record *)
+exception ScoreRange                                  (* optimal score exceeds 32 bits *)
+
 val parseFasta      : string -> fasta list
 val parseFastq      : string -> fastq list
 val revComp         : string -> string                       (* DNA reverse complement *)
@@ -78,12 +81,16 @@ val smithWaterman   : scoring -> string -> string -> alignment (* local alignmen
 
 - **FASTA**: a record begins at a `>` header line; every following non-header
   line is concatenated onto that record's sequence (multi-line sequences join
-  with no separator). The `id` is the header text after `>` up to the first
-  whitespace. Blank lines and any preamble before the first `>` are ignored.
+  with no separator, and spaces, tabs and CRs inside them are dropped). The
+  `id` is the first word after `>`. Blank lines, `;` comment lines and any
+  preamble before the first `>` are ignored.
   Records are returned in file order.
 - **FASTQ**: records are read in strict 4-line groups (`@`header / sequence /
-  `+` / quality). The `id` is the header after `@` up to the first whitespace.
-  `seq` and `qual` line up in length. A trailing partial group is dropped.
+  `+` / quality). The `id` is the first word after `@`, and blanks at the
+  end of the `seq` and `qual` lines are dropped. Blank lines between
+  records are skipped and a trailing partial group is dropped. A complete group
+  with a missing `@` or `+` marker, or with `seq` and `qual` of different
+  lengths, raises `BadFastq` with the 1-based line number.
 - **`revComp`** reverses the string and complements each base
   (A↔T, C↔G). The ambiguity base **N maps to N**. **Case is preserved**:
   lower-case bases complement to lower-case bases, so `revComp` is an
@@ -94,7 +101,8 @@ val smithWaterman   : scoring -> string -> string -> alignment (* local alignmen
   toward the denominator. Because `Real.toString` differs between compilers,
   **compare GC values with a tolerance**, never by stringifying them.
 - **Alignment** uses a linear gap model: each gap column contributes `gap` to
-  the score. Scores are exact `int`. Aligned rows `a`/`b` are equal length and
+  the score. Scores are exact `int`; an optimal score outside the 32-bit range
+  raises `ScoreRange` on both compilers. Aligned rows `a`/`b` are equal length and
   use the ASCII `-` for gaps; stripping the gaps from each row recovers the
   aligned (sub)sequence. When several moves tie for the optimal score, the
   traceback prefers **diagonal > up > left**, making the output deterministic
@@ -111,7 +119,7 @@ make example     # build + run examples/demo.sml
 make clean
 ```
 
-Both compilers run the same strict-TDD suite (71 assertions): FASTA parsing of
+Both compilers run the same strict-TDD suite (108 assertions): FASTA parsing of
 multi-record, multi-line files (with blank-line and preamble handling), FASTQ
 4-line record parsing (id/seq/qual), `revComp` known small cases plus the
 involution law and case/`N` handling, `gcContent` on known sequences (tolerance
